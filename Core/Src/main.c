@@ -72,6 +72,19 @@ volatile uint32_t processed_count = 0;
 
 volatile uint32_t queue_overflow_count = 0;
 
+uint16_t increment_ms = 300;
+uint32_t increment_tick = 0;
+
+uint32_t notify_tick = 0;
+uint16_t notify_ms = 50;
+
+bool notify_active = false;
+
+int16_t repeat_step = 0;
+uint8_t repeat_key = 0;
+
+bool repeat_active = false;
+
 
 /* USER CODE END PV */
 
@@ -102,6 +115,14 @@ void set_step3(uint8_t val){
 	}
 }
 
+void NotifyVolumeChange(void)
+{
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_SET);
+    notify_tick = HAL_GetTick();
+    notify_active = true;
+}
+
+
 void ProcessTouch(uint8_t key)
 {
     if (!gesture_active)
@@ -110,6 +131,10 @@ void ProcessTouch(uint8_t key)
         last_key = key;
         base_volume = volume;
         gesture_active = true;
+
+        repeat_active = false;
+        repeat_step = 0;
+        repeat_key = 0;
 
         processed_count++;
         return;
@@ -136,15 +161,20 @@ void ProcessTouch(uint8_t key)
     if (result > 100) result = 100;
     if (result < 0) result = 0;
 
-    volume = (uint8_t)result;
+    if (volume != (uint8_t)result)
+    {
+        volume = (uint8_t)result;
+        NotifyVolumeChange();
+    }
+
+    repeat_step = delta;
+    repeat_key = key;
+    repeat_active = (delta != 0);
+    increment_tick = HAL_GetTick();
+
     last_key = key;
-
     processed_count++;
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, 1);
-    HAL_Delay(50);
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, 0);
 }
-
 
 void QueueTouchEvent(uint8_t event)
 {
@@ -160,6 +190,7 @@ void QueueTouchEvent(uint8_t event)
         queue_overflow_count++;
     }
 }
+
 
 /* USER CODE END 0 */
 
@@ -230,14 +261,54 @@ int main(void)
 		  }
 	  }
 
+	  if (repeat_active)
+	  {
+	      uint8_t repeat_mask = 1U << (repeat_key - 1);
+
+	      if (active_mask & repeat_mask)
+	      {
+	          uint32_t current_tick = HAL_GetTick();
+
+	          if (current_tick - increment_tick >= increment_ms)
+	          {
+	              increment_tick = current_tick;
+
+	              int16_t result = (int16_t)volume + repeat_step;
+
+	              if (result > 100) result = 100;
+	              if (result < 0) result = 0;
+
+	              if (volume != (uint8_t)result)
+	              {
+	                  volume = (uint8_t)result;
+	                  NotifyVolumeChange();
+	              }
+	          }
+	      }
+	      else
+	      {
+	          repeat_active = false;
+	      }
+	  }
+
 	  if (release_pending &&
 	      HAL_GetTick() - release_tick >= 200)
 	  {
-		  gesture_active = false;
-		  release_pending = false;
+	      gesture_active = false;
+	      release_pending = false;
+	      origin_key = 0;
+	      last_key = 0;
 
-		  origin_key = 0;
-		  last_key = 0;
+	      repeat_active = false;
+	      repeat_step = 0;
+	      repeat_key = 0;
+	  }
+
+	  if (notify_active &&
+	      HAL_GetTick() - notify_tick >= notify_ms)
+	  {
+	      HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);
+	      notify_active = false;
 	  }
   }
   /* USER CODE END 3 */
